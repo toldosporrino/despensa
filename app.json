@@ -1,0 +1,45 @@
+{
+  "expo": {
+    "name": "Despensa",
+    "slug": "despensa",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "despensa",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "android": {
+      "edgeToEdgeEnabled": true,
+      "package": "com.toldosporrino.despensa",
+      "permissions": [
+        "android.permission.CAMERA"
+      ],
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO"
+      ]
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "static"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "La app usa la cámara para escanear los códigos de barras de los productos.",
+          "recordAudioAndroid": false
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "f5ee9b2b-723f-4d60-9d44-09d95b3457d1"
+      }
+    },
+    "owner": "10896901"
+  }
+}
