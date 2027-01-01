@@ -1,0 +1,17 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DEFAULT_PROFILE,calculate,mergeEvents,parseBundle,makeBundle,project,validDate,validateEvent,type Event,type Product} from '../lib/ledger.ts';
+const at='2027-01-01T10:00:00.000Z';
+const p:Product={id:'b:123',barcode:'123',nombre:'Legumbres',marca:'',category:'Alimentación humana',unit:'bote',netG:500,drainedG:350,liters:null,kcal100:120,nutritionBasis:'escurrido',storage:'ambiente',minimum:10,location:'Estante A'};
+const product:Event={id:'ep',at,kind:'product',value:p};
+const lot:Event={id:'el',at,kind:'lot',value:{id:'el',productId:p.id,quantity:100,date:'2028-01-01',dateType:'preferente',created:at}};
+const a:Event={id:'a',at,kind:'delta',lotId:'el',delta:-4,note:'Consumo'};
+const b:Event={id:'b',at,kind:'delta',lotId:'el',delta:-6,note:'Consumo'};
+test('dos móviles: 100 - 4 - 6 = 90; reimportación idempotente',()=>{const left=[product,lot,a],right=[product,lot,b];const m=mergeEvents(left,right);assert.equal(project(m).lots[0].stock,90);assert.deepEqual(mergeEvents(m,right),m);assert.deepEqual(mergeEvents(left,right),mergeEvents(right,left));});
+test('peso escurrido y kcal por 100 g',()=>{const s=project([product,lot]);assert.equal(calculate(s,'2027-01-01').kcal,42000);});
+test('fecha de calendario estricta',()=>{assert.equal(validDate('2027-02-29'),false);assert.equal(validDate('2028-02-29'),true);assert.equal(validDate('2027-02-31'),false);});
+test('rechazo de archivos corruptos y conflictos de ID',()=>{assert.throws(()=>parseBundle('{"format":"x"}'));assert.throws(()=>mergeEvents([a],[{...a,delta:-5}]));assert.throws(()=>parseBundle(JSON.stringify(makeBundle([{...lot,value:{...lot.value,quantity:-1}} as Event]))));});
+test('conflicto por consumo simultáneo superior al stock queda visible',()=>{const m=project([product,lot,{...a,delta:-70},{...b,delta:-55}]);assert.equal(m.lots[0].stock,-25);assert.equal(m.conflicts.length,1);assert.equal(calculate(m,'2027-01-01').kcal,0);});
+test('agua: volumen multiplicado por unidades y margen',()=>{const water:Product={...p,id:'water',barcode:'',category:'Agua potable',liters:1,netG:null,drainedG:null,kcal100:null};const st=project([{id:'wp',at,kind:'product',value:water},{id:'wl',at,kind:'lot',value:{id:'wl',productId:'water',quantity:120,date:'2028-01-01',dateType:'preferente',created:at}},{id:'profile',at,kind:'profile',value:{...DEFAULT_PROFILE,dogs:1,cats:0,waterDogs:1,waterCats:0,margin:0}}]);const c=calculate(st,'2027-01-01');assert.equal(c.potable,120);assert.ok(Math.abs(c.waterDays!-120/9)<1e-8);});
+test('frío y caducidad excluidos de autonomía, no de inventario',()=>{const cold={...product,value:{...p,storage:'frio'}} as Event;assert.equal(calculate(project([cold,lot]),'2027-01-01').kcal,0);assert.equal(calculate(project([product,lot]),'2029-01-01').kcal,0);assert.equal(project([cold,lot]).lots[0].stock,100);});
+test('round trip JSON y validación de cantidades',()=>{const raw=JSON.stringify(makeBundle([product,lot,a]));assert.deepEqual(parseBundle(raw).events,mergeEvents([], [product,lot,a]));assert.equal(validateEvent({...a,delta:0}),false);assert.equal(validateEvent({...a,delta:'2'}),false);});
