@@ -73,7 +73,7 @@ export default function EscanearScreen() {
           style={StyleSheet.absoluteFill}
           facing="back"
           barcodeScannerSettings={{
-            barcodeTypes: ['ean13', 'ean8', 'upc_a', 'upc_e', 'code128', 'qr', 'code39'],
+            barcodeTypes: ['ean13', 'ean8', 'upc_a', 'upc_e', 'code128', 'code39'],
           }}
           onBarcodeScanned={({ data }) => onScan(data)}
         />

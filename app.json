@@ -2,7 +2,7 @@
   "expo": {
     "name": "Despensa",
     "slug": "despensa",
-    "version": "1.0.0",
+    "version": "2.0.0",
     "orientation": "portrait",
     "scheme": "despensa",
     "userInterfaceStyle": "automatic",
@@ -29,7 +29,9 @@
           "cameraPermission": "La app usa la cámara para escanear los códigos de barras de los productos.",
           "recordAudioAndroid": false
         }
-      ]
+      ],
+      "expo-sqlite",
+      "expo-secure-store"
     ],
     "experiments": {
       "typedRoutes": true

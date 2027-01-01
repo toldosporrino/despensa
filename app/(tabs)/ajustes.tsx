@@ -1,149 +1,40 @@
-import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
-import {
-  Alert,
-  Linking,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  View,
-} from 'react-native';
-import { getDespensa } from '../../lib/api';
-import { Ajustes, guardarAjustes, leerAjustes } from '../../lib/config';
-import { colores } from '../../lib/theme';
+import {useCallback,useState} from 'react';
+import {Alert,ScrollView,Text,View,Switch} from 'react-native';
+import {useFocusEffect} from 'expo-router';
+import {DEFAULT_PROFILE,Profile} from '../../lib/ledger';
+import {readState,saveProfile} from '../../lib/store';
+import {chooseInventory,shareInventory,shareCsv} from '../../lib/files';
+import {readSyncSettings,saveSyncSettings,syncNow,lastSync} from '../../lib/sync';
+import {Button,Field,decimal,errorText,ui} from '../../lib/ui';
 
-const URL_HOJA =
-  'https://docs.google.com/spreadsheets/d/16tLdNjvDHgQnCiVdMeHAjjHzOoBEVndrH2IYnlvQqkI/edit';
-
-export default function AjustesScreen() {
-  const [a, setA] = useState<Ajustes | null>(null);
-  const [probando, setProbando] = useState(false);
-
-  useFocusEffect(
-    useCallback(() => {
-      leerAjustes().then(setA);
-    }, []),
-  );
-
-  if (!a) return <View style={{ flex: 1, backgroundColor: colores.fondo }} />;
-
-  const set = (k: keyof Ajustes, v: any) => setA({ ...a, [k]: v });
-
-  const guardar = async () => {
-    await guardarAjustes(a);
-    Alert.alert('Guardado', 'Los ajustes se han guardado.');
-  };
-
-  const probar = async () => {
-    setProbando(true);
-    try {
-      await guardarAjustes(a); // usar lo que hay en pantalla
-      const d = await getDespensa();
-      Alert.alert('Conexión OK', `El backend responde. Productos en despensa: ${d.length}.`);
-    } catch (e: any) {
-      Alert.alert('Falló la conexión', e?.message || 'Revisa la URL y la clave.');
-    } finally {
-      setProbando(false);
-    }
-  };
-
-  return (
-    <ScrollView style={styles.fondo} contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
-      <Text style={styles.label}>Avisar de caducidad con antelación (días)</Text>
-      <TextInput
-        style={styles.input}
-        value={String(a.diasAviso)}
-        onChangeText={(t) => set('diasAviso', parseInt(t || '0', 10) || 0)}
-        keyboardType="number-pad"
-      />
-
-      <Text style={styles.seccion}>Conexión (avanzado)</Text>
-
-      <Text style={styles.label}>URL del backend (Apps Script /exec)</Text>
-      <TextInput
-        style={styles.input}
-        value={a.apiUrl}
-        onChangeText={(t) => set('apiUrl', t)}
-        autoCapitalize="none"
-        autoCorrect={false}
-        multiline
-      />
-
-      <Text style={styles.label}>Clave (API key)</Text>
-      <TextInput
-        style={styles.input}
-        value={a.apiKey}
-        onChangeText={(t) => set('apiKey', t)}
-        autoCapitalize="none"
-        autoCorrect={false}
-      />
-
-      <View style={styles.fila}>
-        <TouchableOpacity style={[styles.boton, styles.botonSec]} onPress={probar} disabled={probando}>
-          <Ionicons name="pulse-outline" size={18} color={colores.primario} />
-          <Text style={[styles.botonTxt, { color: colores.primario }]}>
-            {probando ? 'Probando…' : 'Probar conexión'}
-          </Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.boton} onPress={guardar}>
-          <Ionicons name="save-outline" size={18} color="#fff" />
-          <Text style={styles.botonTxt}>Guardar</Text>
-        </TouchableOpacity>
-      </View>
-
-      <TouchableOpacity style={styles.enlace} onPress={() => Linking.openURL(URL_HOJA)}>
-        <Ionicons name="open-outline" size={18} color={colores.textoSuave} />
-        <Text style={styles.enlaceTxt}>Abrir la hoja de cálculo (editar familias, ver datos)</Text>
-      </TouchableOpacity>
-
-      <Text style={styles.nota}>
-        Despensa v1.0 · Datos en Google Sheets vía Apps Script · Productos identificados con Open Food Facts.
-      </Text>
-    </ScrollView>
-  );
+const fields: Array<[keyof Profile,string]>=[
+ ['adults','Adultos'],['dogs','Perros'],['cats','Gatos'],['waterAdult','Agua por adulto (L/día)'],['waterDogs','Agua de todos los perros (L/día)'],['waterCats','Agua de todos los gatos (L/día)'],['cooking','Agua para cocinar (L/día)'],['hygiene','Agua no potable prevista (L/día)'],['kcalAdult','Energía por adulto (kcal/día; ajustable)'],['dogFoodG','Comida diaria de todos los perros (g)'],['catFoodG','Comida diaria de todos los gatos (g)'],['targetDays','Objetivo de autonomía (días)'],['margin','Margen de reserva (%)']
+];
+type Draft=Record<keyof Profile,string>;
+const draft=(p:Profile)=>Object.fromEntries(fields.map(([k])=>[k,String(p[k])])) as Draft;
+export default function Ajustes(){
+ const [p,setP]=useState<Draft>(draft(DEFAULT_PROFILE)),[url,setUrl]=useState(''),[key,setKey]=useState(''),[ready,setReady]=useState(false),[busy,setBusy]=useState(false),[status,setStatus]=useState(''),[auto,setAuto]=useState(false),[last,setLast]=useState('');
+ useFocusEffect(useCallback(()=>{let live=true;Promise.all([readState(),readSyncSettings(),lastSync()]).then(([s,c,l])=>{if(live){setP(draft(s.profile));setUrl(c.url);setKey(c.key);setAuto(c.auto);setLast(l);setReady(true);}}).catch(e=>{if(live)setStatus(errorText(e));});return ()=>{live=false;};},[]));
+ const run=async(fn:()=>Promise<void>)=>{if(busy)return;setBusy(true);try{await fn();}catch(e){Alert.alert('Error',errorText(e));}finally{setBusy(false);}};
+ const save=()=>run(async()=>{const v=Object.fromEntries(fields.map(([k])=>[k,decimal(p[k])])) as Profile;if(!Number.isInteger(v.adults)||!Number.isInteger(v.dogs)||!Number.isInteger(v.cats)||v.targetDays<=0||v.margin>100)throw new Error('Revisa ocupantes, objetivo y margen.');if(v.adults&&(!v.kcalAdult||!v.waterAdult))throw new Error('Indica agua y energía diarias de los adultos.');if(v.dogs&&!v.waterDogs||v.cats&&!v.waterCats)throw new Error('Indica el consumo de agua de las mascotas.');await saveProfile(v);setStatus('Perfil guardado en el dispositivo.');});
+ const importFile=()=>run(async()=>{const chosen=await chooseInventory();if(!chosen)return;Alert.alert('Importar movimientos',`${chosen.count} movimientos. Se combinarán con los locales, sin sobrescribirlos. Comparte únicamente ficheros de tu propio hogar.`,[{text:'Cancelar',style:'cancel'},{text:'Importar',onPress:()=>{void run(async()=>{const n=await chosen.apply();const s=await readState();setP(draft(s.profile));setStatus(`${n} movimientos nuevos importados. ${s.conflicts.length} conflictos.`);});}}]);});
+ return <ScrollView style={ui.screen} contentContainerStyle={ui.body}>
+ <Text style={ui.title}>Hogar y autonomía</Text>
+ {!ready&&<Text style={ui.small}>Cargando ajustes…</Text>}
+ {fields.map(([k,label])=><Field key={k} label={label} value={p[k]} keyboardType="decimal-pad" onChangeText={v=>setP(old=>({...old,[k]:v}))}/>)}
+ <Text style={ui.small}>Los consumos son hipótesis de planificación editables, no recomendaciones médicas. Los consumos de mascotas corresponden al conjunto de cada especie.</Text>
+ <Button title="Guardar configuración del hogar" onPress={save} disabled={!ready||busy}/>
+ <View style={ui.card}><Text style={ui.title}>Intercambio y respaldo sin Internet</Text><Text style={ui.small}>Exporta todo el historial a un JSON. Envía el archivo por Quick Share, Bluetooth o guárdalo en Drive. En el otro dispositivo, selecciona Importar. El archivo puede contener información privada.</Text>
+ <Button title="Exportar y compartir archivo" disabled={busy} onPress={()=>run(shareInventory)}/><Button title="Importar archivo y combinar" secondary disabled={busy} onPress={importFile}/><Button title="Exportar inventario CSV (Excel)" secondary disabled={busy} onPress={()=>run(shareCsv)}/></View>
+ <View style={ui.card}><Text style={ui.title}>Sincronización online opcional</Text><Text style={ui.small}>Necesita un backend v2 privado y una clave nueva, proporcionada por el administrador. No uses la clave de la versión antigua. Sin conexión, sigue funcionando el inventario local.</Text>
+ <Field label="URL HTTPS de Apps Script /exec" value={url} onChangeText={setUrl} autoCapitalize="none" autoCorrect={false}/>
+ <Field label="Clave de sincronización" value={key} onChangeText={setKey} secureTextEntry autoCapitalize="none" autoCorrect={false}/>
+ <View style={ui.row}><Text style={ui.label}>Sincronizar automáticamente con la app abierta</Text><Switch value={auto} onValueChange={setAuto}/></View>
+ {last&&<Text style={ui.small}>Última sincronización correcta: {new Date(last).toLocaleString('es-ES')}</Text>}
+ <Button title="Guardar configuración" secondary disabled={busy} onPress={()=>run(async()=>{await saveSyncSettings({url:url.trim(),key:key.trim(),auto});setStatus('Configuración guardada de forma local.');})}/>
+ <Button title="Sincronizar ahora" disabled={busy||!url||!key} onPress={()=>run(async()=>{const config={url:url.trim(),key:key.trim(),auto};await saveSyncSettings(config);const n=await syncNow(config);const s=await readState();setP(draft(s.profile));setLast(await lastSync());setStatus(`Sincronizado: ${n} movimientos nuevos · ${s.conflicts.length} conflictos · ${new Date().toLocaleString('es-ES')}`);})}/>
+ </View>
+ {!!status&&<Text style={ui.text}>{status}</Text>}
+ <Text style={ui.small}>Despensa 2.0 · SQLite local · historial de movimientos · sin dependencia obligatoria de Internet.</Text>
+ </ScrollView>;
 }
-
-const styles = StyleSheet.create({
-  fondo: { flex: 1, backgroundColor: colores.fondo },
-  seccion: { fontSize: 13, fontWeight: '800', color: colores.textoSuave, textTransform: 'uppercase', marginTop: 22, marginBottom: 4 },
-  label: { fontSize: 13, fontWeight: '700', color: colores.textoSuave, marginTop: 14, marginBottom: 6 },
-  input: {
-    backgroundColor: colores.tarjeta,
-    borderWidth: 1,
-    borderColor: colores.borde,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 15,
-    color: colores.texto,
-  },
-  fila: { flexDirection: 'row', gap: 10, marginTop: 18 },
-  boton: {
-    flex: 1,
-    flexDirection: 'row',
-    gap: 6,
-    backgroundColor: colores.primario,
-    borderRadius: 10,
-    paddingVertical: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  botonSec: { backgroundColor: '#e8f0e9' },
-  botonTxt: { color: '#fff', fontWeight: '800' },
-  enlace: {
-    flexDirection: 'row',
-    gap: 8,
-    alignItems: 'center',
-    marginTop: 24,
-    padding: 12,
-    backgroundColor: colores.tarjeta,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: colores.borde,
-  },
-  enlaceTxt: { color: colores.textoSuave, fontSize: 14, flex: 1 },
-  nota: { color: '#9aa0a6', fontSize: 12, marginTop: 24, textAlign: 'center' },
-});

@@ -39,7 +39,10 @@ export async function buscarEnOFF(barcode: string): Promise<InfoProducto | null>
     const url = `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(
       barcode,
     )}.json?fields=${campos}`;
-    const res = await fetch(url, { headers: { 'User-Agent': 'DespensaApp/1.0 (toldosporrino)' } });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    const res = await fetch(url, { headers: { 'User-Agent': 'DespensaApp/2.0 (toldosporrino)' }, signal: controller.signal }).finally(() => clearTimeout(timer));
+    if (!res.ok) return null;
     const json = await res.json();
     if (!json || json.status !== 1 || !json.product) return null;
 

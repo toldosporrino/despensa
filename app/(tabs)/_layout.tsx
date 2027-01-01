@@ -28,6 +28,10 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
+        name="autonomia"
+        options={{ title: "Autonomía", tabBarIcon: ({ color, size }) => <Ionicons name="analytics-outline" size={size} color={color} /> }}
+      />
+      <Tabs.Screen
         name="avisos"
         options={{
           title: 'Avisos',

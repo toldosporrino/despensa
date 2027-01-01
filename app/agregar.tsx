@@ -1,365 +1,64 @@
-import { Ionicons } from '@expo/vector-icons';
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
-import {
-  ActivityIndicator,
-  Alert,
-  FlatList,
-  Image,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  View,
-} from 'react-native';
-import { addLote, getFamilias, getProducto } from '../lib/api';
-import { desdeHoy, formatoCorto } from '../lib/fechas';
-import { buscarEnOFF } from '../lib/openfoodfacts';
-import { colores } from '../lib/theme';
+import {useEffect,useState} from 'react';
+import {Alert,ScrollView,Text,View} from 'react-native';
+import {useLocalSearchParams,useRouter} from 'expo-router';
+import {CATEGORIES,Category,Lot,Product,validDate} from '../lib/ledger';
+import {newProductId,readState,saveProduct,saveProductLot} from '../lib/store';
+import {buscarEnOFF} from '../lib/openfoodfacts';
+import {Button,Choices,Field,decimal,errorText,ui} from '../lib/ui';
 
-// dd/mm/aaaa -> yyyy-mm-dd  (o '' si vacío/incompleto)
-function aISO(txt: string): string {
-  const m = txt.trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-  if (!m) return '';
-  const dd = m[1].padStart(2, '0');
-  const mm = m[2].padStart(2, '0');
-  return `${m[3]}-${mm}-${dd}`;
+const newProduct=(barcode=''):Product=>({id:'',barcode,nombre:'',marca:'',category:'Otros',unit:'ud',netG:null,drainedG:null,liters:null,kcal100:null,nutritionBasis:'neto',storage:'desconocido',minimum:0,location:''});
+export default function Agregar(){
+ const router=useRouter();const params=useLocalSearchParams<{barcode?:string;productId?:string;edit?:string}>();
+ const code=typeof params.barcode==='string'?params.barcode.trim():'';
+ const [p,setP]=useState<Product>(newProduct(code));const [quantity,setQuantity]=useState('1');
+ const [date,setDate]=useState('');const [dateType,setDateType]=useState<Lot['dateType']>('sin_fecha');
+ const [net,setNet]=useState(''),[drained,setDrained]=useState(''),[liters,setLiters]=useState(''),[kcal,setKcal]=useState(''),[minimum,setMinimum]=useState('0');
+ const [loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[searching,setSearching]=useState(false);
+ const edit=params.edit==='1';
+ function fill(v:Product){setP(v);setNet(v.netG===null?'':String(v.netG));setDrained(v.drainedG===null?'':String(v.drainedG));setLiters(v.liters===null?'':String(v.liters));setKcal(v.kcal100===null?'':String(v.kcal100));setMinimum(String(v.minimum));}
+ useEffect(()=>{let mounted=true;readState().then(s=>{if(!mounted)return;const found=s.products.find(v=>params.productId?v.id===params.productId:code&&v.barcode===code);if(found)fill(found);else if(params.productId)throw new Error('Artículo no encontrado.');}).catch(e=>Alert.alert('Error',errorText(e))).finally(()=>{if(mounted)setLoading(false);});return ()=>{mounted=false;};},[code,params.productId]);
+ const patch=<K extends keyof Product>(k:K,v:Product[K])=>setP(old=>({...old,[k]:v}));
+ const lookup=async()=>{if(!p.barcode||searching)return;setSearching(true);try{const info=await buscarEnOFF(p.barcode);if(!info){Alert.alert('Sin coincidencia','Puedes completar los datos a mano.');return;}setP(old=>({...old,nombre:old.nombre||info.nombre,marca:old.marca||info.marca}));}finally{setSearching(false);}};
+ const save=async()=>{
+  if(busy)return;setBusy(true);
+  try{
+   if(!p.nombre.trim())throw new Error('Introduce un nombre.');
+   const barcode=p.barcode.trim();if(barcode&&!/^[A-Za-z0-9_-]{1,100}$/.test(barcode))throw new Error('Código de barras no válido. Déjalo vacío si no tiene.');
+   if(!p.unit.trim())throw new Error('Indica la unidad o formato.');
+   const v:Product={...p,id:p.id||newProductId(barcode),barcode,nombre:p.nombre.trim(),netG:decimal(net,true),drainedG:decimal(drained,true),liters:decimal(liters,true),kcal100:decimal(kcal,true),minimum:decimal(minimum)!};
+   if(v.netG!==null&&v.drainedG!==null&&v.drainedG>v.netG)throw new Error('El peso escurrido no puede superar al neto.');
+   if(edit)await saveProduct(v);
+   else{
+    const q=decimal(quantity)!;if(q<=0)throw new Error('La cantidad debe ser positiva.');
+    if(dateType!=='sin_fecha'&&!validDate(date))throw new Error('Fecha inválida. Usa AAAA-MM-DD.');
+    await saveProductLot(v,q,dateType==='sin_fecha'?'':date,dateType);
+   }
+   router.back();
+  }catch(e){Alert.alert('No se guardó',errorText(e));}finally{setBusy(false);}
+ };
+ if(loading)return <View style={[ui.screen,ui.body]}><Text>Cargando inventario local…</Text></View>;
+ return <ScrollView style={ui.screen} contentContainerStyle={ui.body} keyboardShouldPersistTaps="handled">
+  <Text style={ui.title}>{edit?'Editar artículo':'Añadir existencias'}</Text>
+  <Field label="Código de barras (opcional)" value={p.barcode} editable={!p.id} onChangeText={v=>patch('barcode',v)} autoCapitalize="none"/>
+  {!!p.barcode&&!edit&&<Button title={searching?'Consultando…':'Buscar en Open Food Facts (Internet)'} disabled={searching} secondary onPress={lookup}/>}
+  <Field label="Nombre" value={p.nombre} onChangeText={v=>patch('nombre',v)} maxLength={200}/>
+  <Field label="Marca" value={p.marca} onChangeText={v=>patch('marca',v)} maxLength={200}/>
+  <Text style={ui.label}>Categoría</Text><Choices items={CATEGORIES} value={p.category} onChange={v=>patch('category',v as Category)}/>
+  <Field label="Formato (bote, garrafa, bolsa, unidad…)" value={p.unit} onChangeText={v=>patch('unit',v)} maxLength={30}/>
+  {!edit&&<Field label="Cantidad de envases/unidades" keyboardType="decimal-pad" value={quantity} onChangeText={setQuantity}/>}
+  <View style={ui.card}>
+   <Text style={ui.label}>Contenido por envase (no el total del lote)</Text>
+   <Field label="Peso neto, g" keyboardType="decimal-pad" value={net} onChangeText={setNet}/>
+   <Field label="Peso escurrido, g" keyboardType="decimal-pad" value={drained} onChangeText={setDrained}/>
+   <Field label="Volumen, litros" keyboardType="decimal-pad" value={liters} onChangeText={setLiters}/>
+   <Field label="Energía según etiqueta, kcal/100 g" keyboardType="decimal-pad" value={kcal} onChangeText={setKcal}/>
+   <Text style={ui.label}>Base de energía (según etiqueta)</Text><Choices items={['neto','escurrido']} value={p.nutritionBasis} onChange={v=>patch('nutritionBasis',v)}/>
+   <Text style={ui.label}>Conservación</Text><Choices items={['ambiente','frio','desconocido']} value={p.storage} onChange={v=>patch('storage',v)}/>
+   <Text style={ui.small}>La autonomía sin electricidad excluye los artículos que requieren frío o cuya conservación se desconoce.</Text>
+  </View>
+  {!edit&&<View style={ui.card}><Text style={ui.label}>Tipo de fecha del lote</Text><Choices items={['caducidad','preferente','sin_fecha']} value={dateType} onChange={setDateType}/>{dateType!=='sin_fecha'&&<Field label="Fecha de la etiqueta, AAAA-MM-DD" placeholder="2028-12-31" value={date} onChangeText={setDate} keyboardType="numbers-and-punctuation"/>}</View>}
+  <Field label="Ubicación (ej. estante A)" value={p.location} onChangeText={v=>patch('location',v)} maxLength={200}/>
+  <Field label="Stock mínimo, unidades" keyboardType="decimal-pad" value={minimum} onChangeText={setMinimum}/>
+  <Button title={busy?'Guardando…':edit?'Guardar artículo':'Guardar lote'} disabled={busy} onPress={save}/>
+ </ScrollView>;
 }
-
-export default function AgregarScreen() {
-  const router = useRouter();
-  const { barcode } = useLocalSearchParams<{ barcode: string }>();
-  const code = String(barcode || '');
-
-  const [cargando, setCargando] = useState(true);
-  const [guardando, setGuardando] = useState(false);
-  const [origen, setOrigen] = useState<'sheet' | 'off' | 'nuevo'>('nuevo');
-
-  const [nombre, setNombre] = useState('');
-  const [marca, setMarca] = useState('');
-  const [foto, setFoto] = useState('');
-  const [familia, setFamilia] = useState('');
-  const [unidad, setUnidad] = useState('ud');
-  const [cantidad, setCantidad] = useState(1);
-  const [stockMin, setStockMin] = useState('');
-  const [cadTexto, setCadTexto] = useState('');
-
-  const [familias, setFamilias] = useState<string[]>([]);
-  const [pickerVisible, setPickerVisible] = useState(false);
-
-  useEffect(() => {
-    (async () => {
-      try {
-        const [fams, prod] = await Promise.all([getFamilias(), getProducto(code)]);
-        setFamilias(fams);
-        if (prod) {
-          // Ya conocido: prerellenar desde la hoja
-          setOrigen('sheet');
-          setNombre(prod.nombre || '');
-          setMarca(prod.marca || '');
-          setFoto(prod.foto || '');
-          setFamilia(prod.familia || '');
-          setUnidad(prod.unidad || 'ud');
-          setStockMin(prod.stock_minimo ? String(prod.stock_minimo) : '');
-        } else {
-          // Nuevo: intentar Open Food Facts
-          const off = await buscarEnOFF(code);
-          if (off) {
-            setOrigen('off');
-            setNombre(off.nombre || '');
-            setMarca(off.marca || '');
-            setFoto(off.foto || '');
-            if (off.familiaSugerida) setFamilia(off.familiaSugerida);
-          } else {
-            setOrigen('nuevo');
-          }
-        }
-      } catch (e: any) {
-        Alert.alert('Error', e?.message || 'No se pudieron cargar los datos.');
-      } finally {
-        setCargando(false);
-      }
-    })();
-  }, [code]);
-
-  const guardar = async () => {
-    if (!nombre.trim()) {
-      Alert.alert('Falta el nombre', 'Pon al menos un nombre para el producto.');
-      return;
-    }
-    setGuardando(true);
-    try {
-      await addLote({
-        barcode: code,
-        nombre: nombre.trim(),
-        marca: marca.trim(),
-        foto,
-        familia: familia || 'Otros',
-        unidad: unidad.trim() || 'ud',
-        cantidad,
-        caducidad: aISO(cadTexto),
-        stock_minimo: stockMin ? Number(stockMin) : 0,
-      });
-      router.back();
-    } catch (e: any) {
-      Alert.alert('Error', e?.message || 'No se pudo guardar.');
-      setGuardando(false);
-    }
-  };
-
-  const etiquetaOrigen = useMemo(() => {
-    if (origen === 'sheet') return 'Ya en tu despensa — añades otro lote';
-    if (origen === 'off') return 'Datos de Open Food Facts (revísalos)';
-    return 'Producto nuevo — rellénalo a mano';
-  }, [origen]);
-
-  if (cargando) {
-    return (
-      <View style={styles.centro}>
-        <ActivityIndicator size="large" color={colores.primario} />
-        <Text style={styles.cargandoTxt}>Buscando el producto…</Text>
-      </View>
-    );
-  }
-
-  return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScrollView style={styles.fondo} contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
-        <View style={styles.cabecera}>
-          {foto ? (
-            <Image source={{ uri: foto }} style={styles.foto} />
-          ) : (
-            <View style={[styles.foto, styles.fotoVacia]}>
-              <Ionicons name="cube-outline" size={28} color={colores.textoSuave} />
-            </View>
-          )}
-          <View style={{ flex: 1 }}>
-            <Text style={styles.barcode}>{code}</Text>
-            <Text style={styles.origen}>{etiquetaOrigen}</Text>
-          </View>
-        </View>
-
-        <Campo label="Nombre">
-          <TextInput style={styles.input} value={nombre} onChangeText={setNombre} placeholder="Nombre del producto" />
-        </Campo>
-
-        <Campo label="Marca">
-          <TextInput style={styles.input} value={marca} onChangeText={setMarca} placeholder="Marca (opcional)" />
-        </Campo>
-
-        <Campo label="Familia">
-          <TouchableOpacity style={styles.selector} onPress={() => setPickerVisible(true)}>
-            <Text style={[styles.selectorTxt, !familia && { color: '#9aa0a6' }]}>
-              {familia || 'Elige una familia'}
-            </Text>
-            <Ionicons name="chevron-down" size={18} color={colores.textoSuave} />
-          </TouchableOpacity>
-        </Campo>
-
-        <View style={styles.fila}>
-          <Campo label="Cantidad" style={{ flex: 1 }}>
-            <View style={styles.stepper}>
-              <TouchableOpacity style={styles.stepBtn} onPress={() => setCantidad((c) => Math.max(1, c - 1))}>
-                <Ionicons name="remove" size={20} color={colores.primario} />
-              </TouchableOpacity>
-              <Text style={styles.stepNum}>{cantidad}</Text>
-              <TouchableOpacity style={styles.stepBtn} onPress={() => setCantidad((c) => c + 1)}>
-                <Ionicons name="add" size={20} color={colores.primario} />
-              </TouchableOpacity>
-            </View>
-          </Campo>
-          <Campo label="Unidad" style={{ width: 110 }}>
-            <TextInput style={styles.input} value={unidad} onChangeText={setUnidad} placeholder="ud / bote…" />
-          </Campo>
-        </View>
-
-        <Campo label="Caducidad (dd/mm/aaaa)">
-          <TextInput
-            style={styles.input}
-            value={cadTexto}
-            onChangeText={setCadTexto}
-            keyboardType="numbers-and-punctuation"
-            placeholder="dd/mm/aaaa (vacío = sin fecha)"
-          />
-          <View style={styles.rapidos}>
-            {[
-              { t: '+1 mes', v: { meses: 1 } },
-              { t: '+3 m', v: { meses: 3 } },
-              { t: '+6 m', v: { meses: 6 } },
-              { t: '+1 año', v: { anios: 1 } },
-            ].map((b) => (
-              <TouchableOpacity key={b.t} style={styles.chip} onPress={() => setCadTexto(formatoCorto(desdeHoy(b.v)))}>
-                <Text style={styles.chipTxt}>{b.t}</Text>
-              </TouchableOpacity>
-            ))}
-            <TouchableOpacity style={[styles.chip, styles.chipBorrar]} onPress={() => setCadTexto('')}>
-              <Text style={[styles.chipTxt, { color: colores.textoSuave }]}>sin fecha</Text>
-            </TouchableOpacity>
-          </View>
-        </Campo>
-
-        <Campo label="Stock mínimo (aviso si baja de aquí)">
-          <TextInput
-            style={styles.input}
-            value={stockMin}
-            onChangeText={setStockMin}
-            keyboardType="number-pad"
-            placeholder="0 = sin aviso de stock"
-          />
-        </Campo>
-
-        <TouchableOpacity style={styles.guardar} onPress={guardar} disabled={guardando}>
-          {guardando ? (
-            <ActivityIndicator color="#fff" />
-          ) : (
-            <>
-              <Ionicons name="checkmark" size={20} color="#fff" />
-              <Text style={styles.guardarTxt}>Guardar en la despensa</Text>
-            </>
-          )}
-        </TouchableOpacity>
-      </ScrollView>
-
-      {/* Selector de familia */}
-      <Modal visible={pickerVisible} transparent animationType="slide" onRequestClose={() => setPickerVisible(false)}>
-        <TouchableOpacity style={styles.modalFondo} activeOpacity={1} onPress={() => setPickerVisible(false)}>
-          <View style={styles.modalCaja}>
-            <Text style={styles.modalTitulo}>Elige familia</Text>
-            <FlatList
-              data={familias}
-              keyExtractor={(f) => f}
-              renderItem={({ item }) => (
-                <TouchableOpacity
-                  style={styles.modalItem}
-                  onPress={() => {
-                    setFamilia(item);
-                    setPickerVisible(false);
-                  }}
-                >
-                  <Text style={styles.modalItemTxt}>{item}</Text>
-                  {familia === item && <Ionicons name="checkmark" size={20} color={colores.primario} />}
-                </TouchableOpacity>
-              )}
-            />
-          </View>
-        </TouchableOpacity>
-      </Modal>
-    </KeyboardAvoidingView>
-  );
-}
-
-function Campo({ label, children, style }: { label: string; children: React.ReactNode; style?: any }) {
-  return (
-    <View style={[styles.campo, style]}>
-      <Text style={styles.label}>{label}</Text>
-      {children}
-    </View>
-  );
-}
-
-const styles = StyleSheet.create({
-  fondo: { flex: 1, backgroundColor: colores.fondo },
-  centro: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, backgroundColor: colores.fondo },
-  cargandoTxt: { color: colores.textoSuave },
-  cabecera: {
-    flexDirection: 'row',
-    gap: 12,
-    alignItems: 'center',
-    backgroundColor: colores.tarjeta,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: colores.borde,
-    padding: 12,
-    marginBottom: 14,
-  },
-  foto: { width: 60, height: 60, borderRadius: 8, backgroundColor: '#f0f1f3' },
-  fotoVacia: { alignItems: 'center', justifyContent: 'center' },
-  barcode: { fontSize: 15, fontWeight: '700', color: colores.texto },
-  origen: { fontSize: 13, color: colores.textoSuave, marginTop: 2 },
-  campo: { marginBottom: 14 },
-  label: { fontSize: 13, fontWeight: '700', color: colores.textoSuave, marginBottom: 6 },
-  input: {
-    backgroundColor: colores.tarjeta,
-    borderWidth: 1,
-    borderColor: colores.borde,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 16,
-    color: colores.texto,
-  },
-  selector: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: colores.tarjeta,
-    borderWidth: 1,
-    borderColor: colores.borde,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 12,
-  },
-  selectorTxt: { fontSize: 16, color: colores.texto },
-  fila: { flexDirection: 'row', gap: 12 },
-  stepper: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: colores.tarjeta,
-    borderWidth: 1,
-    borderColor: colores.borde,
-    borderRadius: 10,
-    paddingHorizontal: 6,
-    paddingVertical: 4,
-  },
-  stepBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  stepNum: { fontSize: 18, fontWeight: '800', color: colores.texto },
-  rapidos: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 },
-  chip: {
-    backgroundColor: '#e8f0e9',
-    borderRadius: 16,
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-  },
-  chipBorrar: { backgroundColor: '#eceef0' },
-  chipTxt: { color: colores.primarioOsc, fontWeight: '700', fontSize: 13 },
-  guardar: {
-    flexDirection: 'row',
-    gap: 8,
-    backgroundColor: colores.primario,
-    borderRadius: 12,
-    paddingVertical: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 8,
-  },
-  guardarTxt: { color: '#fff', fontWeight: '800', fontSize: 16 },
-  modalFondo: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'flex-end' },
-  modalCaja: {
-    backgroundColor: '#fff',
-    borderTopLeftRadius: 16,
-    borderTopRightRadius: 16,
-    padding: 16,
-    maxHeight: '70%',
-  },
-  modalTitulo: { fontSize: 16, fontWeight: '800', color: colores.texto, marginBottom: 10 },
-  modalItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: colores.borde,
-  },
-  modalItemTxt: { fontSize: 16, color: colores.texto },
-});

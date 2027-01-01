@@ -2,7 +2,7 @@ name: Build APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, supervivencia-v2]
   workflow_dispatch:
 
 jobs:
@@ -31,10 +31,16 @@ jobs:
         uses: android-actions/setup-android@v3
 
       - name: Install EAS CLI
-        run: npm install -g eas-cli@latest
+        run: npm install -g eas-cli@28.5.0
 
       - name: Install dependencies
-        run: npm install --legacy-peer-deps
+        run: npm ci --legacy-peer-deps
+
+      - name: Validate code and ledger
+        run: |
+          npm test
+          npm run typecheck
+          npx expo install --check
 
       - name: Build APK remote
         env:
@@ -48,7 +54,16 @@ jobs:
         id: date
         run: echo "value=$(date +'%Y%m%d-%H%M')" >> $GITHUB_OUTPUT
 
+      - name: Upload beta APK (without public release)
+        if: github.ref != 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: despensa-v2-beta-apk
+          path: app-preview.apk
+          if-no-files-found: error
+
       - name: Create GitHub Release
+        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ steps.date.outputs.value }}
